@@ -1,0 +1,13 @@
+# Dart / pub
+.dart_tool/
+build/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# IDE / OS / Logs
+.idea/
+.DS_Store
+*.log
