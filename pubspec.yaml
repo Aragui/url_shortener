@@ -1,6 +1,6 @@
 name: url_shortener
 description: A URL shortener REST API built with Dart and Shelf.
-version: 1.0.0
+version: 1.1.0
 # repository: https://github.com/my_org/my_repo
 
 environment:
