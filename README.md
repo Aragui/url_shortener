@@ -5,11 +5,11 @@ Servicio acortador de URLs construido en **Dart** usando [`shelf`](https://pub.d
 ## Características
 
 - **Códigos cortos seguros en Base62** (7 caracteres generados con `Random.secure()`) con reintentos ante colisiones.
-- **Expiración opcional (TTL)** por enlace (`410 Gone` al expirar).
+- **Expiración opcional (TTL)** por enlace (`410 Gone` al expirar) y purga periódica en memoria con ventana de retención configurable.
 - **Redirección `302 Found`** con `Cache-Control: no-store` para contabilizar clics y respetar expiraciones.
 - **Estadísticas por enlace** (fecha de creación, expiración y contador de clics).
-- **Validación de entrada y manejo centralizado de errores** en JSON.
-- **Listo para Docker** mediante compilación AOT.
+- **Validación de entrada, límites de payload y manejo centralizado de errores** en JSON.
+- **Listo para Docker** mediante compilación AOT y cierre limpio (`SIGINT`/`SIGTERM`).
 
 ---
 
@@ -63,8 +63,10 @@ test/
 
 | Variable | Por defecto | Descripción |
 | :--- | :--- | :--- |
-| `PORT` | `8080` | Puerto donde escucha el servidor HTTP. |
-| `BASE_URL` | *(derivada del request)* | URL pública base usada para construir el campo `short_url` y prevenir bucles de redirección (ej. `https://sho.rt`). |
+| `PORT` | `8080` | Puerto donde escucha el servidor HTTP (`1`–`65535`). |
+| `BASE_URL` | *(derivada del request)* | URL pública base (`http`/`https`) usada para construir el campo `short_url` y prevenir bucles de redirección (ej. `https://sho.rt`). |
+| `CLEANUP_INTERVAL_SECONDS` | `600` | Intervalo en segundos (`>= 1`) para ejecutar la purga periódica de enlaces expirados en memoria. |
+| `EXPIRED_RETENTION_SECONDS` | `3600` | Tiempo en segundos (`>= 0`) que se conserva un enlace expirado antes de purgarlo para seguir devolviendo `410 Gone`. |
 
 ---
 
@@ -114,8 +116,8 @@ Respuesta (`200 OK`):
 
 `POST /urls`
 
-Cuerpo JSON:
-- `url` *(string, obligatorio)*: URL destino con esquema `http` o `https`.
+Cuerpo JSON (máximo `8 KB`):
+- `url` *(string, obligatorio)*: URL destino con esquema `http` o `https` (máximo `2048` caracteres).
 - `ttl_seconds` *(int, opcional)*: tiempo de vida en segundos (entero positivo).
 
 ```bash
@@ -180,9 +182,10 @@ Todas las respuestas de error devuelven JSON con la estructura `{"error": "<mens
 
 | Código HTTP | Causa |
 | :--- | :--- |
-| `400 Bad Request` | JSON inválido, campos faltantes, esquema no permitido (`http`/`https`) o bucle al propio dominio. |
-| `404 Not Found` | El código corto no existe. |
-| `410 Gone` | El enlace corto expiró según su TTL. |
+| `400 Bad Request` | JSON inválido, campos faltantes, URL demasiado larga, esquema no permitido (`http`/`https`) o bucle al propio dominio. |
+| `404 Not Found` | El código corto o la ruta solicitada no existe. |
+| `410 Gone` | El enlace corto expiró según su TTL (dentro de la ventana de retención). |
+| `413 Payload Too Large` | El cuerpo de la petición excede el tamaño máximo permitido (`8 KB`). |
 | `503 Service Unavailable` | No fue posible generar un código único tras los reintentos configurados. |
 | `500 Internal Server Error` | Error inesperado del servidor. |
 

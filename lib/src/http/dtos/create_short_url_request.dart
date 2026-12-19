@@ -1,6 +1,8 @@
 final class CreateShortUrlRequest {
   const CreateShortUrlRequest({required this.url, this.ttl});
 
+  static const maxUrlLength = 2048;
+
   factory CreateShortUrlRequest.fromJson(Map<String, dynamic> json) {
     final rawUrl = json['url'];
     if (rawUrl is! String || rawUrl.trim().isEmpty) {
@@ -9,7 +11,14 @@ final class CreateShortUrlRequest {
       );
     }
 
-    final parsedUri = Uri.tryParse(rawUrl.trim());
+    final trimmedUrl = rawUrl.trim();
+    if (trimmedUrl.length > maxUrlLength) {
+      throw const FormatException(
+        'El campo "url" supera la longitud máxima permitida ($maxUrlLength caracteres).',
+      );
+    }
+
+    final parsedUri = Uri.tryParse(trimmedUrl);
     if (parsedUri == null || !parsedUri.hasScheme) {
       throw const FormatException('El campo "url" no es una URI válida.');
     }
