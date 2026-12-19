@@ -140,5 +140,95 @@ void main() {
         throwsA(isA<ShortUrlNotFoundException>()),
       );
     });
+
+    test('lanza ArgumentError si maxCodeAttempts es menor o igual a cero', () {
+      expect(
+        () => UrlShortenerService(
+          repository: repository,
+          codeGenerator: _FakeCodeGenerator(['abc1234']),
+          maxCodeAttempts: 0,
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('omite códigos reservados y toma el siguiente disponible', () async {
+      final service = UrlShortenerService(
+        repository: repository,
+        codeGenerator: _FakeCodeGenerator(['health', 'URLS', 'ok12345']),
+        clock: () => now,
+      );
+
+      final result = await service.shorten(
+        originalUrl: Uri.parse('https://dart.dev'),
+      );
+
+      expect(result.code, 'ok12345');
+    });
+
+    test('bloquea bucles entre http y https en puertos estándar, pero permite otro puerto', () async {
+      final prodService = UrlShortenerService(
+        repository: repository,
+        codeGenerator: _FakeCodeGenerator(['abc1234']),
+        baseUrl: Uri.parse('https://short.ly'),
+      );
+
+      await expectLater(
+        () => prodService.shorten(originalUrl: Uri.parse('http://short.ly/a')),
+        throwsA(isA<InvalidUrlException>()),
+      );
+
+      final devService = UrlShortenerService(
+        repository: repository,
+        codeGenerator: _FakeCodeGenerator(['dev1234']),
+        baseUrl: Uri.parse('http://localhost:8080'),
+      );
+
+      final allowed = await devService.shorten(
+        originalUrl: Uri.parse('http://localhost:3000/app'),
+      );
+      expect(allowed.code, 'dev1234');
+    });
+
+    test(
+      'usa baseUrl de la llamada cuando el servicio no tiene baseUrl fija',
+      () async {
+        final service = UrlShortenerService(
+          repository: repository,
+          codeGenerator: _FakeCodeGenerator(['abc1234']),
+        );
+
+        await expectLater(
+          () => service.shorten(
+            originalUrl: Uri.parse('http://localhost:8080/algo'),
+            baseUrl: Uri.parse('http://localhost:8080'),
+          ),
+          throwsA(isA<InvalidUrlException>()),
+        );
+      },
+    );
+
+    test('rechaza TTL cero o negativo', () async {
+      final service = UrlShortenerService(
+        repository: repository,
+        codeGenerator: _FakeCodeGenerator(['abc1234']),
+      );
+
+      await expectLater(
+        () => service.shorten(
+          originalUrl: Uri.parse('https://dart.dev'),
+          ttl: Duration.zero,
+        ),
+        throwsA(isA<InvalidUrlException>()),
+      );
+
+      await expectLater(
+        () => service.shorten(
+          originalUrl: Uri.parse('https://dart.dev'),
+          ttl: const Duration(seconds: -5),
+        ),
+        throwsA(isA<InvalidUrlException>()),
+      );
+    });
   });
 }

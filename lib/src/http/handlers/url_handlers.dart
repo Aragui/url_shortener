@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
@@ -6,9 +7,12 @@ import 'package:shelf_router/shelf_router.dart';
 import '../../application/url_shortener_service.dart';
 import '../dtos/create_short_url_request.dart';
 import '../dtos/short_url_response.dart';
+import '../middlewares/error_handler_middleware.dart';
 
 final class UrlHandlers {
   const UrlHandlers({required this._service, this._baseUrl});
+
+  static const maxBodyBytes = 8 * 1024;
 
   static const _jsonHeaders = {
     'content-type': 'application/json; charset=utf-8',
@@ -21,8 +25,29 @@ final class UrlHandlers {
     return Response.ok(jsonEncode({'status': 'ok'}), headers: _jsonHeaders);
   }
 
+  Future<String> _readLimitedBody(Request request) async {
+    final contentLength = request.contentLength;
+    if (contentLength != null && contentLength > maxBodyBytes) {
+      throw const PayloadTooLargeException(
+        'El cuerpo de la petición excede el tamaño máximo permitido.',
+      );
+    }
+
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in request.read()) {
+      if (builder.length + chunk.length > maxBodyBytes) {
+        throw const PayloadTooLargeException(
+          'El cuerpo de la petición excede el tamaño máximo permitido.',
+        );
+      }
+      builder.add(chunk);
+    }
+
+    return utf8.decode(builder.takeBytes());
+  }
+
   Future<Response> shorten(Request request) async {
-    final body = await request.readAsString();
+    final body = await _readLimitedBody(request);
     if (body.trim().isEmpty) {
       throw const FormatException('El cuerpo JSON es obligatorio.');
     }
@@ -33,12 +58,14 @@ final class UrlHandlers {
     }
 
     final dto = CreateShortUrlRequest.fromJson(decoded);
-    final created = await _service.shorten(originalUrl: dto.url, ttl: dto.ttl);
-
-    final response = ShortUrlResponse.fromEntity(
-      created,
-      baseUrl: _resolveBaseUrl(request),
+    final baseUrl = _resolveBaseUrl(request);
+    final created = await _service.shorten(
+      originalUrl: dto.url,
+      ttl: dto.ttl,
+      baseUrl: baseUrl,
     );
+
+    final response = ShortUrlResponse.fromEntity(created, baseUrl: baseUrl);
 
     return Response(
       201,

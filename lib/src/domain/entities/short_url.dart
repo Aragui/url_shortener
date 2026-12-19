@@ -14,7 +14,7 @@ final class ShortUrl {
     Duration? ttl,
   }) {
     if (code.trim().isEmpty) {
-      throw ArgumentError.value(code, 'code', 'El código no puede estar vacio');
+      throw ArgumentError.value(code, 'code', 'El código no puede estar vacío');
     }
     if (originalUrl.scheme != 'http' && originalUrl.scheme != 'https') {
       throw ArgumentError.value(

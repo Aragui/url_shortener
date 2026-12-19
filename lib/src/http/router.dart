@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
 
@@ -9,14 +11,21 @@ Handler buildAppHandler({
   required UrlShortenerService service,
   Uri? baseUrl,
   bool enableLogging = true,
+  void Function(Object error, StackTrace stackTrace)? onError,
 }) {
   final handlers = UrlHandlers(service: service, baseUrl: baseUrl);
 
-  final router = Router()
-    ..get('/health', handlers.health)
-    ..post('/urls', handlers.shorten)
-    ..get('/urls/<code>/stats', handlers.stats)
-    ..get('/<code>', handlers.redirect);
+  final router =
+      Router(
+          notFoundHandler: (Request request) => Response.notFound(
+            jsonEncode({'error': 'Ruta no encontrada'}),
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          ),
+        )
+        ..get('/health', handlers.health)
+        ..post('/urls', handlers.shorten)
+        ..get('/urls/<code>/stats', handlers.stats)
+        ..get('/<code>', handlers.redirect);
 
   var pipeline = const Pipeline();
   if (enableLogging) {
@@ -24,6 +33,6 @@ Handler buildAppHandler({
   }
 
   return pipeline
-      .addMiddleware(errorHandlerMiddleware())
+      .addMiddleware(errorHandlerMiddleware(onError: onError))
       .addHandler(router.call);
 }

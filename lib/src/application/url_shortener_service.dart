@@ -10,16 +10,29 @@ final class UrlShortenerService {
     DateTime Function()? clock,
     this._baseUrl,
     this._maxCodeAttempts = 5,
-  }) : _clock = clock ?? DateTime.now;
-
+  }) : _clock = clock ?? DateTime.now {
+    if (_maxCodeAttempts <= 0) {
+      throw ArgumentError.value(
+        _maxCodeAttempts,
+        'maxCodeAttempts',
+        'Debe ser mayor a cero',
+      );
+    }
+  }
   final UrlRepository _repository;
   final CodeGenerator _codeGenerator;
   final DateTime Function() _clock;
   final Uri? _baseUrl;
   final int _maxCodeAttempts;
 
-  Future<ShortUrl> shorten({required Uri originalUrl, Duration? ttl}) async {
-    _validateUrl(originalUrl);
+  static const _reservedCodes = {'health', 'urls'};
+
+  Future<ShortUrl> shorten({
+    required Uri originalUrl,
+    Duration? ttl,
+    Uri? baseUrl,
+  }) async {
+    _validateUrl(originalUrl, effectiveBaseUrl: _baseUrl ?? baseUrl);
 
     if (ttl != null && ttl <= Duration.zero) {
       throw const InvalidUrlException(
@@ -27,16 +40,25 @@ final class UrlShortenerService {
       );
     }
 
-    final code = await _generateUniqueCode();
-    final shortUrl = ShortUrl.create(
-      code: code,
-      originalUrl: originalUrl,
-      now: _clock(),
-      ttl: ttl,
-    );
+    final now = _clock();
 
-    await _repository.save(shortUrl);
-    return shortUrl;
+    for (var attempt = 0; attempt < _maxCodeAttempts; attempt++) {
+      final candidate = _codeGenerator.generate();
+      if (_reservedCodes.contains(candidate.toLowerCase())) {
+        continue;
+      }
+      final shortUrl = ShortUrl.create(
+        code: candidate,
+        originalUrl: originalUrl,
+        now: now,
+        ttl: ttl,
+      );
+
+      if (await _repository.saveIfAbsent(shortUrl)) {
+        return shortUrl;
+      }
+    }
+    throw const CodeGenerationException();
   }
 
   Future<ShortUrl> resolve(String code) async {
@@ -67,30 +89,30 @@ final class UrlShortenerService {
     return found;
   }
 
-  void _validateUrl(Uri url) {
+  void _validateUrl(Uri url, {Uri? effectiveBaseUrl}) {
     if ((url.scheme != 'http' && url.scheme != 'https') || url.host.isEmpty) {
       throw const InvalidUrlException(
         'Solo se permiten URLs válidas con esquema http o https.',
       );
     }
 
-    final base = _baseUrl;
-    if (base != null &&
-        url.host.toLowerCase() == base.host.toLowerCase() &&
-        url.port == base.port) {
+    final base = effectiveBaseUrl;
+    if (base != null && _pointsToSameService(url, base)) {
       throw const InvalidUrlException(
         'No se puede acortar una URL que apunta al propio servicio.',
       );
     }
   }
 
-  Future<String> _generateUniqueCode() async {
-    for (var attempt = 0; attempt < _maxCodeAttempts; attempt++) {
-      final candidate = _codeGenerator.generate();
-      if (!await _repository.exists(candidate)) {
-        return candidate;
-      }
+  bool _pointsToSameService(Uri url, Uri base) {
+    if (url.host.toLowerCase() != base.host.toLowerCase()) {
+      return false;
     }
-    throw const CodeGenerationException();
+    return url.port == base.port ||
+        (_isDefaultWebPort(url) && _isDefaultWebPort(base));
   }
+
+  bool _isDefaultWebPort(Uri uri) =>
+      (uri.scheme == 'http' && uri.port == 80) ||
+      (uri.scheme == 'https' && uri.port == 443);
 }
