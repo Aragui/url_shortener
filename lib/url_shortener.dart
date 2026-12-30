@@ -8,3 +8,4 @@ export 'src/http/dtos/short_url_response.dart';
 export 'src/http/router.dart';
 export 'src/infrastructure/generators/base62_code_generator.dart';
 export 'src/infrastructure/repositories/in_memory_url_repository.dart';
+export 'src/infrastructure/repositories/postgres_url_repository.dart';

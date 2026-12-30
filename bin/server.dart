@@ -69,7 +69,36 @@ void main(List<String> args) async {
     return;
   }
 
-  final repository = InMemoryUrlRepository();
+  final rawDatabaseUrl = Platform.environment['DATABASE_URL']?.trim();
+  final UrlRepository repository;
+  final Future<int> Function({Duration retention}) purgeExpired;
+  final Future<void> Function({bool force}) closeRepository;
+
+  if (rawDatabaseUrl != null && rawDatabaseUrl.isNotEmpty) {
+    try {
+      final postgresRepository = await PostgresUrlRepository.connectFromUrl(
+        rawDatabaseUrl,
+      );
+      repository = postgresRepository;
+      purgeExpired = ({Duration retention = Duration.zero}) =>
+          postgresRepository.purgeExpired(retention: retention);
+      closeRepository = ({bool force = false}) =>
+          postgresRepository.close(force: force);
+      stdout.writeln('Usando persistencia en PostgreSQL.');
+    } catch (error) {
+      stderr.writeln('No se pudo conectar a PostgreSQL: $error');
+      exitCode = 1;
+      return;
+    }
+  } else {
+    final inMemoryRepository = InMemoryUrlRepository();
+    repository = inMemoryRepository;
+    purgeExpired = ({Duration retention = Duration.zero}) async =>
+        inMemoryRepository.purgeExpired(retention: retention);
+    closeRepository = ({bool force = false}) async {};
+    stdout.writeln('Usando almacenamiento en memoria.');
+  }
+
   final codeGenerator = Base62CodeGenerator();
   final service = UrlShortenerService(
     repository: repository,
@@ -78,15 +107,32 @@ void main(List<String> args) async {
   );
 
   final handler = buildAppHandler(service: service, baseUrl: baseUrl);
-  final server = await serve(handler, ip, port);
-  print('Servidor escuchando en el puerto ${server.port}');
+  late final HttpServer server;
+  try {
+    server = await serve(handler, ip, port);
+  } catch (_) {
+    await closeRepository(force: true);
+    rethrow;
+  }
+  stdout.writeln('Servidor escuchando en el puerto ${server.port}');
+
+  final retention = Duration(seconds: expiredRetentionSeconds);
+  var purging = false;
 
   final cleanupTimer = Timer.periodic(
     Duration(seconds: cleanupIntervalSeconds),
-    (_) {
-      repository.purgeExpired(
-        retention: Duration(seconds: expiredRetentionSeconds),
-      );
+    (_) async {
+      if (purging) return;
+      purging = true;
+      try {
+        await purgeExpired(retention: retention);
+      } catch (error, stackTrace) {
+        stderr.writeln(
+          'Error al purgar enlaces expirados: $error\n$stackTrace',
+        );
+      } finally {
+        purging = false;
+      }
     },
   );
 
@@ -102,6 +148,7 @@ void main(List<String> args) async {
     await sigintSub.cancel();
     await sigtermSub?.cancel();
     await server.close();
+    await closeRepository();
   }
 
   sigintSub = ProcessSignal.sigint.watch().listen(shutdown);
